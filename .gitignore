@@ -1,0 +1,9 @@
+*
+!/.gitignore
+!/main.swift
+!/Info.plist
+!/prepare.py
+!/build.sh
+!/requirements.txt
+!/README.md
+!/LICENSE
