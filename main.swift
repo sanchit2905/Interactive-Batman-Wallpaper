@@ -88,7 +88,7 @@ final class Hover {
       let trace = CABasicAnimation(keyPath: "strokeEnd")
       trace.fromValue = 0
       trace.toValue = 1
-      trace.duration = 0.8
+      trace.duration = 1.6
       trace.timingFunction = CAMediaTimingFunction(name: .linear)
       stroke.add(trace, forKey: "trace")
     } else {
@@ -127,7 +127,7 @@ final class Hover {
         CGPoint(
           x: size.width / 2 + (container.bounds.minX + point.x - sceneWidth / 2) * k,
           y: size.height / 2 + (container.bounds.minY + point.y - sceneHeight / 2) * k))
-      precondition(inside && stroke.animation(forKey: "trace")?.duration == 0.8)
+      precondition(inside && stroke.animation(forKey: "trace")?.duration == 1.6)
       update(CGPoint(x: -100000, y: -100000))
       precondition(!inside && container.animation(forKey: "fade") != nil)
       reset()

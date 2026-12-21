@@ -70,6 +70,6 @@ Disable Launch at Login, choose Quit Nightwatch and move the app to Trash. The u
 
 ## Hover outline
 
-Move the pointer onto the demo robot’s mouth. A white line traces its perimeter in 0.8 seconds, stays lit while hovered and fades over 0.3 seconds on exit. An exterior mask keeps the symbol interior intact. Hover works independently of Eye Tracking and shares the existing pointer timer.
+Move the pointer onto the demo robot’s mouth. A white line traces its perimeter in 1.6 seconds, stays lit while hovered and fades over 0.3 seconds on exit. An exterior mask keeps the symbol interior intact. Hover works independently of Eye Tracking and shares the existing pointer timer.
 
 For your own artwork add an optional top-level entry to the geometry JSON, for example `"hover": {"box": [730, 640, 870, 690], "threshold": 100}`. Use a tight crop around one dark silhouette on a lighter background, with a few pixels of clear margin on every side. Choose a grayscale threshold between the two tones (0–254). The builder interpolates edge crossings, selects the longest closed contour and embeds it in the app. No image scanning runs on the desktop. Omit the entry for eyes only.
