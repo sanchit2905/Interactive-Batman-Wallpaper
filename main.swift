@@ -11,10 +11,136 @@ func gaze(_ x: Double, _ y: Double) -> CGPoint {
   let r = sqrt(1 + a * a + b * b)
   return CGPoint(x: moveX * a / r, y: moveY * b / r)
 }
+final class Hover {
+  let container = CALayer()
+  let stroke = CAShapeLayer()
+  let clip = CAShapeLayer()
+  var needsCheck = true
+  var inside = false
+  var enabled: Bool { stroke.path != nil }
+  init() {
+    guard let url = Bundle.main.url(forResource: "Hover", withExtension: "json"),
+      let data = try? Data(contentsOf: url),
+      let points = try? JSONDecoder().decode([[Double]].self, from: data), points.count > 2,
+      points.allSatisfy({ $0.count == 2 })
+    else { return }
+    let path = CGMutablePath()
+    path.addLines(between: points.map { CGPoint(x: $0[0], y: sceneHeight - $0[1]) })
+    path.closeSubpath()
+    let box = path.boundingBoxOfPath.insetBy(dx: -20, dy: -20)
+    container.bounds = box
+    stroke.frame = box
+    var transform = CGAffineTransform(translationX: -box.minX, y: -box.minY)
+    stroke.path = path.copy(using: &transform)
+    stroke.fillColor = nil
+    stroke.strokeColor = NSColor.white.cgColor
+    stroke.lineWidth = 4
+    stroke.lineJoin = .round
+    stroke.lineCap = .round
+    stroke.shadowColor = NSColor.white.cgColor
+    stroke.shadowRadius = 4
+    stroke.shadowOpacity = 0.95
+    stroke.shadowOffset = .zero
+    container.opacity = 0
+    container.addSublayer(stroke)
+    // Keep the original symbol untouched, including during the fade.
+    clip.frame = box
+    let outside = CGMutablePath()
+    outside.addRect(stroke.bounds)
+    outside.addPath(stroke.path!)
+    clip.path = outside
+    clip.fillRule = .evenOdd
+    container.mask = clip
+  }
+  func layout(_ size: CGSize, _ scale: Double, _ retina: Double) {
+    let b = container.bounds
+    container.position = CGPoint(
+      x: size.width / 2 + (b.midX - sceneWidth / 2) * scale,
+      y: size.height / 2 + (b.midY - sceneHeight / 2) * scale)
+    container.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+    stroke.contentsScale = max(1, scale * retina)
+    clip.contentsScale = stroke.contentsScale
+    needsCheck = true
+  }
+  func reset() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    inside = false
+    needsCheck = true
+    container.removeAllAnimations()
+    stroke.removeAllAnimations()
+    container.opacity = 0
+    CATransaction.commit()
+  }
+  func update(_ p: CGPoint) {
+    needsCheck = false
+    guard let path = stroke.path else { return }
+    let local = stroke.convert(p, from: container.superlayer)
+    let hit = stroke.bounds.contains(local) && path.contains(local)
+    guard hit != inside else { return }
+    inside = hit
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if hit {
+      container.removeAllAnimations()
+      stroke.removeAllAnimations()
+      container.opacity = 1
+      let trace = CABasicAnimation(keyPath: "strokeEnd")
+      trace.fromValue = 0
+      trace.toValue = 1
+      trace.duration = 0.8
+      trace.timingFunction = CAMediaTimingFunction(name: .linear)
+      stroke.add(trace, forKey: "trace")
+    } else {
+      let end = stroke.presentation()?.strokeEnd ?? 1
+      stroke.removeAllAnimations()
+      let freeze = CABasicAnimation(keyPath: "strokeEnd")
+      freeze.fromValue = end
+      freeze.toValue = end
+      freeze.duration = 0.32
+      stroke.add(freeze, forKey: "freeze")
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 1
+      fade.toValue = 0
+      fade.duration = 0.3
+      container.opacity = 0
+      container.add(fade, forKey: "fade")
+    }
+    CATransaction.commit()
+  }
+  func test() {
+    guard let path = stroke.path else { return }
+    let root = CALayer()
+    root.addSublayer(container)
+    let b = path.boundingBoxOfPath
+    guard
+      let point = (1...99).map({ CGPoint(x: b.midX, y: b.minY + b.height * Double($0) / 100) })
+        .first(where: { path.contains($0) })
+    else { fatalError("Empty contour") }
+    for size in [
+      CGSize(width: 1470, height: 956), CGSize(width: 1920, height: 1080),
+      CGSize(width: 1280, height: 800),
+    ] {
+      let k = max(size.width / sceneWidth, size.height / sceneHeight)
+      layout(size, k, 2)
+      update(
+        CGPoint(
+          x: size.width / 2 + (container.bounds.minX + point.x - sceneWidth / 2) * k,
+          y: size.height / 2 + (container.bounds.minY + point.y - sceneHeight / 2) * k))
+      precondition(inside && stroke.animation(forKey: "trace")?.duration == 0.8)
+      update(CGPoint(x: -100000, y: -100000))
+      precondition(!inside && container.animation(forKey: "fade") != nil)
+      reset()
+    }
+    print("Hover tests passed")
+  }
+}
+
 class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
   let window = NSWindow(
     contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+  let hover = Hover()
   let eyes = CALayer()
   var timer: Timer?, last = CGPoint.zero, origin = CGPoint.zero, pos = CGPoint.zero
   var scale = 1.0, time = 0.0, blocked = Set<String>()
@@ -66,6 +192,7 @@ class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
       eyes.addSublayer(l)
     }
     root.addSublayer(eyes)
+    root.addSublayer(hover.container)
     NotificationCenter.default.addObserver(
       self, selector: #selector(layout), name: NSApplication.didChangeScreenParametersNotification,
       object: nil)
@@ -111,6 +238,7 @@ class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
     CATransaction.setDisableActions(true)
     window.setFrame(f, display: true)
     eyes.setAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
+    hover.layout(f.size, scale, s.backingScaleFactor)
     pos = .zero
     eyes.position = origin
     CATransaction.commit()
@@ -120,8 +248,12 @@ class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc func refresh() {
     timer?.invalidate()
     timer = nil
-    guard blocked.isEmpty, window.occlusionState.contains(.visible), prefs.bool(forKey: "tracking")
-    else { return }
+    guard blocked.isEmpty, window.occlusionState.contains(.visible),
+      hover.enabled || prefs.bool(forKey: "tracking")
+    else {
+      hover.reset()
+      return
+    }
     schedule(0.08)
   }
   func schedule(_ dt: Double) {
@@ -133,6 +265,11 @@ class Controller: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   func tick() {
     let p = NSEvent.mouseLocation
+    if p != last || hover.needsCheck { hover.update(window.convertPoint(fromScreen: p)) }
+    guard prefs.bool(forKey: "tracking") else {
+      last = p
+      return
+    }
     let t = ProcessInfo.processInfo.systemUptime
     if p != last {
       last = p
@@ -186,6 +323,7 @@ if CommandLine.arguments.contains("--test") {
       print(p)
     }
   }
+  Hover().test()
   exit(0)
 }
 let controller = Controller()

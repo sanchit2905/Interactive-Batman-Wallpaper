@@ -18,6 +18,7 @@ if len(sys.argv) == 1:
     polygons = [[[x-40, 440], [x+40, 440], [x+40, 520], [x-40, 520]]
                 for x in (690, 910)]
     box, travel = [630, 420, 970, 540], [42, 26]
+    config = {"hover": {"box": [730, 640, 870, 690], "threshold": 100}}
 elif len(sys.argv) == 3:
     image = ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB")
     config = json.loads(Path(sys.argv[2]).read_text())
@@ -51,3 +52,48 @@ geometry = dict(sceneWidth=w, sceneHeight=h, eyeWidth=r-l, eyeHeight=b-t,
                 offsetX=(l+r-w)/2, offsetY=(h-t-b)/2, moveX=dx, moveY=dy)
 Path("build/Geometry.swift").write_text("".join(
     f"let {name}: Double = {float(value)}\n" for name, value in geometry.items()))
+
+
+def outline(spec):
+    """Follow the largest closed marching-squares contour in a source crop."""
+    x, y, right, bottom = spec["box"]
+    if not (0 <= x < right <= w and 0 <= y < bottom <= h):
+        sys.exit("Invalid hover box")
+    values = np.asarray(image.crop(spec["box"]).convert("L"), dtype=float)
+    values -= int(spec.get("threshold", 100)) + 0.5
+    dark = values < 0
+    links = {}
+    points = {}
+    corners = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    for j, i in np.argwhere((dark[:-1, :-1] != dark[1:, :-1]) |
+                            (dark[:-1, :-1] != dark[:-1, 1:]) |
+                            (dark[:-1, :-1] != dark[1:, 1:])):
+        edges = []
+        for (u, v), (s, t) in zip(corners, corners[1:] + corners[:1]):
+            a, b = values[j+v, i+u], values[j+t, i+s]
+            if a*b >= 0:
+                continue
+            key = (2*i+u+s, 2*j+v+t)
+            f = a/(a-b)
+            points[key] = [x+i+0.5+u+(s-u)*f, y+j+0.5+v+(t-v)*f]
+            edges.append(key)
+        for p, q in zip(edges[::2], edges[1::2]):
+            links.setdefault(p, []).append(q)
+            links.setdefault(q, []).append(p)
+    loops = []
+    while links:
+        start = node = next(iter(links))
+        loop = []
+        while node in links:
+            loop.append(points[node])
+            neighbors = links.pop(node)
+            node = next((k for k in neighbors if k in links), None)
+            if node is None and start in neighbors and len(loop) > 8:
+                loops.append(loop)
+    if not loops:
+        sys.exit("No closed hover contour. Leave a margin around the symbol.")
+    return max(loops, key=len)
+
+
+path = outline(config["hover"]) if "hover" in config else []
+(out / "Hover.json").write_text(json.dumps(path))
